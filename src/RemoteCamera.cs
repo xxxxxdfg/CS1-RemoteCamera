@@ -9,7 +9,7 @@ using HarmonyLib;
 using ICities;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
 [assembly: AssemblyTitle("CS1 Remote Camera")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CheckMono")]
 
@@ -19,7 +19,7 @@ namespace CS1RemoteCamera
     {
         static bool enabled;
         public string Name { get { return "Remote Camera Fix"; } }
-        public string Description { get { return Language.Pick("Middle mouse rotation for Windows Remote Desktop and Sunshine streaming.","中键旋转视角。自动识别 RDP，Sunshine 串流缺少鼠标位移时启用兼容。"); } }
+        public string Description { get { return Language.Pick("Middle mouse rotation and FPS2 mouse look for RDP and Sunshine.","支持远程桌面和 Sunshine 串流下的中键旋转及 FPS2 第一人称转向。"); } }
 
         public void OnEnabled()
         {
@@ -29,7 +29,7 @@ namespace CS1RemoteCamera
         static void Ready()
         {
             if (!enabled) return;
-            try { Patch.Install(); Debug.Log("[CS1RemoteCamera] Ready 1.4. RDP and Sunshine mouse fallback."); }
+            try { Patch.Install(); FpsPatch.TryInstall(); Debug.Log("[CS1RemoteCamera] Ready 1.5.1. RDP and Sunshine mouse fallback."); }
             catch (Exception e) { Debug.LogError("[CS1RemoteCamera] Patch skipped: "+e); }
         }
         public void OnDisabled()
@@ -43,6 +43,7 @@ namespace CS1RemoteCamera
             var group=helper.AddGroup(Language.Pick("Remote Camera Fix - settings apply to this session","远程视角  ·  设置仅本次游戏有效"));
             group.AddDropdown(Language.Pick("Rotation input","鼠标旋转模式"),new[]{Language.Pick("Automatic (RDP / Sunshine)","自动（RDP / Sunshine）"),Language.Pick("Force compatibility mode","强制兼容（含 UU 远程）"),Language.Pick("Original game input","始终使用游戏原版")},
                 CameraInput.Mode,delegate(int mode){ CameraInput.Mode=mode; CameraInput.Reset(); });
+            group.AddCheckbox(Language.Pick("Fast rotation (v1.5 speed, 4×)","快速旋转（1.5 版速度，4 倍）"),CameraInput.FastRotation,delegate(bool fast){ CameraInput.FastRotation=fast; });
             group.AddSlider(Language.Pick("Rotation sensitivity","远程旋转速度倍率"),0.25f,3f,0.25f,CameraInput.Gain,delegate(float gain){ CameraInput.Gain=gain; });
             group.AddCheckbox(Language.Pick("Recenter the cursor while holding the middle button","远程按住中键时自动将指针移回游戏窗口中心"),CameraInput.Recenter,delegate(bool use){CameraInput.Recenter=use; CameraInput.Reset();});
             group.AddCheckbox(Language.Pick("Hide the cursor while recentering","自动回中时隐藏鼠标指针"),CameraInput.Hide,delegate(bool use){CameraInput.Hide=use; CameraInput.Reset();});
@@ -54,6 +55,8 @@ namespace CS1RemoteCamera
     // CameraController skips its mouse routine during modal dialogs and camera overrides.
     public sealed class CursorGuard : ThreadingExtensionBase
     {
+        // FPSCamera may load after our OnEnabled callback.
+        public override void OnCreated(IThreading threading) { base.OnCreated(threading); FpsPatch.TryInstall(); }
         public override void OnUpdate(float realTimeDelta,float simulationTimeDelta) { CameraInput.Watch(); }
         public override void OnReleased() { CameraInput.Reset(); base.OnReleased(); }
     }
@@ -200,16 +203,19 @@ namespace CS1RemoteCamera
                 if(!Foreground(out area)) { start.Cancel(); return false; }
                 // Motion uses positive Y up. Save the original point in Windows screen coordinates.
                 start.Hold(area,(int)px,-(int)py,frame);
-                if(!drag.NeedsCenter((int)px-area.left,-(int)py-area.top,area.width,area.height,now)) return false;
-                int cx=area.left+area.width/2, cy=area.top+area.height/2;
-                // Recheck the foreground window, cursor and button just before a warp.
-                Point current;
-                if(!GetCursorPos(out current) || !area.Inside(current.x,current.y) || !Middle() ||
-                    GetForegroundWindow()!=area.handle || !SetCursorPos(cx,cy)) return false;
-                drag.Centered(cx,-cy,now);
-                return true;
+                return Recenter(drag,area,px,py,now,true);
             }
             catch(Exception) { return false; }
+        }
+        internal static bool Recenter(Motion drag,GameArea area,float px,float py,float now,bool requireMiddle)
+        {
+            if(!drag.NeedsCenter((int)px-area.left,-(int)py-area.top,area.width,area.height,now)) return false;
+            int cx=area.left+area.width/2, cy=area.top+area.height/2;
+            Point current;
+            if(!GetCursorPos(out current) || !area.Inside(current.x,current.y) ||
+                (requireMiddle && !Middle()) || GetForegroundWindow()!=area.handle || !SetCursorPos(cx,cy)) return false;
+            drag.Centered(cx,-cy,now);
+            return true;
         }
         internal static bool Position(out float x,out float y)
         {
@@ -227,6 +233,8 @@ namespace CS1RemoteCamera
 
     internal sealed class Motion
     {
+        // Retain the original middle-button response for both remote cameras.
+        internal const float ClassicSensitivity=0.025f;
         bool tracking,native;
         int frame;
         float x,y,otherX,otherY,lastWarp,warpDistance2;
@@ -268,8 +276,9 @@ namespace CS1RemoteCamera
                 // Ignore cursor warps after a reconnect, resolution change or monitor switch.
                 if (Math.Abs(a)<=480 && Math.Abs(b)<=480)
                 {
-                    dx=a*0.025f*gain;
-                    dy=b*0.025f*gain;
+                    float scale=CameraInput.FastRotation ? ClassicSensitivity*4f : ClassicSensitivity;
+                    dx=a*scale*gain;
+                    dy=b*scale*gain;
                 }
             }
             x=px; y=py; frame=tick; native=fromWindows; tracking=true;
@@ -328,6 +337,7 @@ namespace CS1RemoteCamera
         static readonly Func<bool> Host=Windows.SunshineInSession;
         static bool streamLogged;
         internal static float Gain=1f;
+        internal static bool FastRotation;
         internal static readonly Motion Drag=new Motion();
         internal static bool Active;
         static bool rdp,logged,centerLogged,returnLogged,returned,hidden;
@@ -349,29 +359,41 @@ namespace CS1RemoteCamera
         {
             Visibility(false); Drag.End(); Start.Cancel(); Probe.End(); Active=returned=false;
         }
+        internal static void YieldCursor()
+        {
+            // FPS2 is about to set visibility itself. Never show or restore a
+            // stale middle-button cursor after the first-person view takes over.
+            if(!hidden && !Active && !Start.Holding && !Probe.Watching && !returned) return;
+            hidden=false;
+            Cancel();
+        }
         internal static void Watch()
         {
             if((Start.Holding || hidden || Probe.Watching) && (!Application.isFocused || Start.Expired(Time.frameCount) || Probe.Expired(Time.frameCount) ||
                 ColossalFramework.UI.UIView.HasModalInput())) Cancel();
         }
-        internal static void Reset() { Cancel(); logged=centerLogged=returnLogged=streamLogged=false; checkAt=-1; }
+        internal static void Reset() { Cancel(); FpsInput.Reset(); logged=centerLogged=returnLogged=streamLogged=false; checkAt=-1; }
         internal static bool Select(int mode,bool remote) { return mode==1 || (mode==0 && remote); }
-        public static bool Pressed(SavedInputKey binding)
+        internal static bool Remote(float now)
         {
-            bool held=binding.IsPressed();
-            float now=Time.realtimeSinceStartup;
             if (Mode==0 && (now>=checkAt || checkAt-now>2.1f))
             {
                 bool next=Windows.Rdp();
                 if (next!=rdp || checkAt<0)
                 {
-                    Cancel(); logged=false;
+                    Cancel(); FpsInput.Reset(); logged=false;
                     Debug.Log("[CS1RemoteCamera] "+(next?"RDP detected":"Local input, Sunshine fallback on standby"));
                 }
                 rdp=next; checkAt=now+2f;
             }
+            return Select(Mode,rdp);
+        }
+        public static bool Pressed(SavedInputKey binding)
+        {
+            bool held=binding.IsPressed();
+            float now=Time.realtimeSinceStartup;
             Active=returned=false;
-            if (!Select(Mode,rdp))
+            if (!Remote(now))
             {
                 if(Mode!=0 || !Application.isFocused || (int)binding.value!=(int)KeyCode.Mouse2)
                 { Cancel(); return held; }
@@ -454,6 +476,7 @@ namespace CS1RemoteCamera
     {
         internal const string Owner="local.cs1.remotecamera";
         static Harmony instance;
+        internal static Harmony Instance { get { return instance; } }
         internal static void Install()
         {
             if(instance!=null) return;
@@ -467,7 +490,7 @@ namespace CS1RemoteCamera
             }
             catch { h.UnpatchAll(Owner); throw; }
         }
-        internal static void Remove() { if(instance!=null) { instance.UnpatchAll(Owner);instance=null; } }
+        internal static void Remove() { if(instance!=null) { FpsPatch.Remove(); instance.UnpatchAll(Owner);instance=null; } }
         internal static IEnumerable<CodeInstruction> Rewrite(IEnumerable<CodeInstruction> source)
         {
             var codes=new List<CodeInstruction>(source);

@@ -1,4 +1,10 @@
-Restore middle-button camera rotation when playing over Windows Remote Desktop or streaming from a Windows PC with Sunshine and Moonlight.
+Restore middle-button rotation and optional FPS2 mouse look over Windows Remote Desktop or Sunshine and Moonlight.
+
+[b]Version 1.5.1 · Rotation speed[/b]
+Middle-button rotation and FPS2 mouse look now default to the original middle-button speed. For the faster v1.5 response, enable Fast rotation (4×) in Remote Camera Fix. The sensitivity slider adjusts both speeds. Settings reset when you restart the game.
+
+[b]First Person Camera v2[/b]
+With FPS2's default controls, move the mouse to look around with the cursor hidden. Hold Left Ctrl to show the cursor. Middle click resets the view. FPS2 still controls zoom, sensitivity and axis inversion. FPS2 is optional.
 
 [b]Start with Automatic[/b]
 Hold the middle mouse button and drag. The mod detects RDP. For Sunshine it checks for a host process in the same Windows session and falls back to cursor movement when the game stops receiving mouse deltas. Working native input takes priority.
@@ -9,11 +15,17 @@ Windows only. Uses local Windows cursor and session APIs. No network service. Su
 
 Cities: Skylines 1 • English and Simplified Chinese • Enable in Content Manager and restart. Use one copy only.
 Requires [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402]Harmony[/url].
-[url=https://github.com/xxxxxdfg/CS1-RemoteCamera]Source code on GitHub[/url]
+[url=https://github.com/xxxxxdfg/CS1-RemoteCamera]Project on GitHub[/url]
 
 [hr][/hr]
 [h2]简体中文[/h2]
-通过 Windows 远程桌面或 Sunshine 与 Moonlight 串流游玩时，如果按住中键拖动无法正常旋转镜头，可以使用本模组。
+通过 Windows 远程桌面或 Sunshine 与 Moonlight 串流游玩时，可用本模组修复中键旋转和 FPS2 第一人称转向。
+
+[b]1.5.1 版 · 旋转速度[/b]
+普通中键旋转和 FPS2 转头默认都使用原来的中键速度。喜欢 1.5 版速度，可以在 Remote Camera Fix 设置中勾选“快速旋转（1.5 版速度，4 倍）”。两档都能用“远程旋转速度倍率”微调。重启游戏后恢复默认设置。
+
+[b]第一人称相机 FPS2[/b]
+按 FPS2 默认设置，直接移动鼠标即可转头，转头时光标隐藏。按住左 Ctrl 显示光标，松开后继续转头。中键重置视角。缩放、灵敏度和反向设置仍由 FPS2 控制。无需安装 FPS2 也能使用普通中键旋转。
 
 [b]建议先用自动模式[/b]
 按住中键并移动鼠标。模组自动识别 RDP，串流时检查同一 Windows 会话内是否运行 Sunshine。当游戏持续收不到鼠标位移时，才使用指针位置计算旋转。原生输入正常时优先保留。
@@ -24,4 +36,4 @@ Requires [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402]
 
 适用于《都市：天际线》一代，界面跟随游戏语言显示英文或简体中文。在内容管理器启用后重启游戏。请勿同时安装多个版本。
 需要订阅并启用 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402]Harmony[/url]。
-[url=https://github.com/xxxxxdfg/CS1-RemoteCamera]GitHub 源代码[/url]
+[url=https://github.com/xxxxxdfg/CS1-RemoteCamera]GitHub 项目[/url]

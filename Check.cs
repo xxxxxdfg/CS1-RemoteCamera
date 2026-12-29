@@ -7,12 +7,143 @@ using ColossalFramework;
 using HarmonyLib;
 using UnityEngine;
 using CS1RemoteCamera;
+using ICities;
+using ColossalFramework.Globalization;
 using Patch=CS1RemoteCamera.Patch;
 
 class Check {
+    sealed class SettingsMenu : UIHelperBase
+    {
+        internal OnCheckChanged fast;
+        internal OnValueChanged slider;
+        internal bool initial;
+        public UIHelperBase AddGroup(string name){return this;}
+        public object AddButton(string name,OnButtonClicked b){return null;}
+        public object AddSpace(int n){return null;}
+        public object AddCheckbox(string name,bool v,OnCheckChanged b)
+        {
+            if(name.Contains("1.5")) { initial=v; fast=b; }
+            return null;
+        }
+        public object AddSlider(string name,float min,float max,float step,float value,OnValueChanged b){slider=b;return null;}
+        public object AddDropdown(string name,string[] items,int n,OnDropdownSelectionChanged b){return null;}
+        public object AddTextfield(string name,string def,OnTextChanged b,OnTextSubmitted s){throw new NotSupportedException();}
+    }
+    static SettingsMenu Menu(string language)
+    {
+        var lm=FormatterServices.GetUninitializedObject(typeof(LocaleManager));
+        typeof(LocaleManager).BaseType.GetField("sInstance",BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public).SetValue(null,lm);
+        typeof(LocaleManager).GetField("m_CurrentCode",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(lm,language);
+        var menu=new SettingsMenu();
+        new CS1RemoteCamera.Mod().OnSettingsUI(menu);
+        Require(menu.fast!=null && menu.slider!=null,"settings controls");
+        return menu;
+    }
     static void Require(bool ok,string name){ if(!ok) throw new Exception(name); }
     static bool Close(float a,float b){return Math.Abs(a-b)<.0001f;}
     static int observed;
+    static int fpsObserved;
+    static IEnumerable<CodeInstruction> InspectFps(IEnumerable<CodeInstruction> il)
+    {
+        string prev="";
+        int x=0,y=0,scroll=0,reset=0,show=0;
+        foreach(var ins in il)
+        {
+            var m=ins.operand as MethodInfo;
+            if(m!=null && m.DeclaringType==typeof(FpsInput))
+            {
+                if(m.Name=="Horizontal" && prev=="get_MouseMoveHori") x++;
+                if(m.Name=="Vertical" && prev=="get_MouseMoveVert") y++;
+            }
+            prev=m==null?"":m.Name;
+            if(prev=="get_MouseScroll") scroll++;
+            if(prev=="InputReset") reset++;
+            if(prev=="ShowCursor") show++;
+            yield return ins;
+        }
+        Require(x==1 && y==1 && scroll==1 && reset==1 && show==1,"FPS2 IL");
+        fpsObserved++;
+    }
+    static MethodInfo TestFps()
+    {
+        var a=Assembly.Load("FPSCamera");
+        var input=AccessTools.Method(a.GetType("FPSCamera.Controller",true),"_GetInputOffsetAfterHandleInput");
+        FpsPatch.Install(a); FpsPatch.Install(a);
+        var spy=new Harmony("test.cs1.fps");
+        var check=new HarmonyMethod(typeof(Check),"InspectFps");
+        check.priority=Priority.Last;
+        spy.Patch(input,transpiler:check);
+        Require(fpsObserved==1,"checked real FPS2 handler");
+        spy.UnpatchAll("test.cs1.fps");
+        bool rejected=false;
+        try{FpsPatch.Rewrite(new[]{new CodeInstruction(OpCodes.Ret)});}
+        catch(InvalidOperationException){rejected=true;}
+        Require(rejected,"unrecognized FPS2 IL");
+        CameraInput.Mode=2;
+        Require(Close(FpsInput.Horizontal(-2),-2) && Close(FpsInput.Vertical(3),3),"native mode");
+        CameraInput.Mode=0;
+        CameraInput.Active=true;
+        Require(!FpsInput.BeforeCursor(false) && !CameraInput.Active,"FPS2 takes hidden cursor from middle drag");
+        Require(FpsInput.BeforeCursor(true) && !FpsInput.BeforeCursor(false),"Ctrl shows then hides cursor");
+        var area=new GameArea{handle=new IntPtr(1),width=800,height=600};
+        var f=new FpsMotion();
+        int checks=0;
+        Func<bool> host=delegate {checks++;return true;};
+        var ordinary=new CS1RemoteCamera.Motion();
+        int[] steps={-120,-33,-1,0,1,33,120};
+        int pairs=0;
+        var menu=Menu("zh-CN");
+        Require(!menu.initial && !CameraInput.FastRotation && CameraInput.Gain==1f,"classic by default");
+        foreach(bool fast in new[]{false,true})
+        foreach(float gain in new float[]{.25f,1f,3f})
+        foreach(int dx in steps)
+        foreach(int dy in steps)
+        {
+            menu.fast(fast);
+            menu.slider(gain);
+            float scale=fast?.1f:.025f;
+            ordinary.Move(400,-300,true,0,CameraInput.Gain,true);
+            ordinary.Move(400+dx,-300+dy,true,1,CameraInput.Gain,false);
+            f.End();
+            f.Sample(area,400,-300,0,0,true,false,host,CameraInput.Gain);
+            f.Sample(area,400+dx,-300+dy,1,.02f,true,false,host,CameraInput.Gain);
+            Require(Close(ordinary.dx,dx*scale*gain) && Close(ordinary.dy,dy*scale*gain)
+                && Close(f.Drag.dx,ordinary.dx) && Close(f.Drag.dy,ordinary.dy),"both speed profiles");
+            pairs++;
+        }
+        f.End();
+        var reopened=Menu("en");
+        Require(reopened.initial,"fast setting survives menu reopen");
+        reopened.fast(false); reopened.slider(1);
+        Require(!CameraInput.FastRotation && CameraInput.Gain==1f,"switch back to classic");
+        Console.WriteLine("PASS "+pairs+" signed XY samples, classic and fast, both cameras, menu callbacks, hidden cursor and Ctrl handoff");
+        for(int i=0;i<=240;i++)
+        {
+            int x=i==0?400:420+((i-1)%10)*20;
+            Require(f.Sample(area,x,-300,i,i*.025f,true,false,host,1),"RDP no middle");
+            Require(Close(f.Drag.dx,i==0?0:.5f) && Close(f.Drag.dy,0),"FPS2 sustained movement");
+            if(x==600)
+            {
+                Require(f.Drag.NeedsCenter(600,300,800,600,i*.025f),"FPS2 recenter");
+                f.Drag.Centered(400,-300,i*.025f);
+            }
+        }
+        Require(f.Sample(area,420,-290,250,7,true,false,host,1) && f.Drag.dx==0 && f.Drag.dy==0,"Ctrl or arrow key gap");
+        Require(f.Sample(area,400,-310,251,7.02f,true,false,host,2) && Close(f.Drag.dx,-1) && Close(f.Drag.dy,-1),"signed vertical and gain");
+        area.width=810;
+        Require(f.Sample(area,300,-230,252,7.04f,true,false,host,1) && f.Drag.dx==0 && f.Drag.dy==0,"resize");
+        Require(!f.Sample(area,-10,-230,253,7.06f,true,false,host,1) && !f.Using,"outside window");
+        Require(checks==0,"no RDP host lookup");
+        for(int i=0;i<12;i++)
+            Require(!f.Sample(area,200+i*6,-300,i,1,false,true,host,1),"native priority");
+        for(int i=0;i<5;i++)
+            Require(f.Sample(area,200+i*6,-300,i,1,false,false,host,1)==(i>=3),"Sunshine activation");
+        Require(checks==1 && Close(f.Drag.dx,.15f),"stream delta");
+        f.End();
+        Require(!f.Using && f.Drag.dx==0,"reset on exit");
+        Console.WriteLine("PASS FPS2 "+a.GetName().Version+" axis hooks, cursor, reset, scroll, RDP, Ctrl gap, gain, resize and Sunshine");
+        return input;
+    }
     static IEnumerable<CodeInstruction> Inspect(IEnumerable<CodeInstruction> il)
     {
         int axis=0,key=0,threshold=0,edge=0,analog=0;
@@ -174,7 +305,10 @@ class Check {
         Require(!CameraInput.NextVisible(true,false,ref ours)&&!ours&&!CameraInput.NextVisible(false,false,ref ours),"respect other owner");
         Console.WriteLine("PASS hidden drag, restore once, preserve pre-hidden pointer, screen coordinates, focus, modal, resize and outside release");
         Console.WriteLine("WTS probe in offline test session: "+Windows.Rdp());
+        var fps=TestFps();
         Patch.Remove();
+        var fpsInfo=Harmony.GetPatchInfo(fps);
+        Require(fpsInfo==null||fpsInfo.Transpilers.Count==0,"FPS2 unpatch");
         info=Harmony.GetPatchInfo(method);
         Require(info==null||info.Transpilers.Count==0,"unpatch");
         Console.WriteLine("Unpatched OK. PASS");
